@@ -1,0 +1,58 @@
+#!/bin/bash
+# fix_executable_bits.sh
+# Removes accidental executable-bit flips (100644 => 100755) from tracked files in git repos
+
+fix_repo() {
+  local repo_path="$1"
+  
+  if [ ! -d "$repo_path/.git" ]; then
+    echo "❌ $repo_path is not a git repo"
+    return 1
+  fi
+  
+  (
+    cd "$repo_path" || return 1
+    
+    echo "Processing: $(basename "$repo_path")"
+    
+    # Find all files with mode change 100644 => 100755
+    local files=$(git diff --summary | awk '/mode change 100644 => 100755/ {print $NF}')
+    
+    if [ -z "$files" ]; then
+      echo "  ✓ No mode changes found"
+      return 0
+    fi
+    
+    # Reset to 644
+    echo "$files" | xargs chmod 644
+    echo "  ✓ Fixed $(echo "$files" | wc -l) file(s)"
+    
+    return 0
+  )
+}
+
+fix_multiple() {
+  local base_dir="$1"
+  
+  if [ -z "$base_dir" ]; then
+    echo "Usage: fix_multiple <directory>"
+    return 1
+  fi
+  
+  echo "🔍 Finding git repos in $base_dir..."
+  
+  for repo_dir in "$base_dir"/*; do
+    [ -d "$repo_dir" ] || continue  # Skip if not a directory
+    if [ -d "$repo_dir/.git" ]; then
+      fix_repo "$repo_dir"
+    fi
+  done
+  
+  echo "✅ Done!"
+}
+
+# If script is sourced, functions are available
+# If executed directly, run fix_multiple on the first argument
+if [ "$0" = "${BASH_SOURCE[0]}" ] || [ "$0" = "$BASH_SOURCE" ]; then
+  fix_multiple "$@"
+fi

@@ -1,0 +1,222 @@
+#!/usr/bin/env -S uv run --script
+# Convert a Pipfile into a uv-ready pyproject.toml.
+# /// script
+# requires-python = ">=3.11"
+# dependencies = [
+#   "toml",
+#   "rich",
+# ]
+# ///
+from pathlib import Path
+import sys
+
+from urllib.parse import urlparse, urlunparse
+from rich import print
+import toml
+import argparse
+
+
+def strip_url_credentials(url: str) -> str:
+    """
+    Remove username and password from URL if present.
+    """
+    parsed = urlparse(url)
+    # Create new netloc without credentials
+    netloc = parsed.hostname
+    if parsed.port:
+        netloc = f"{netloc}:{parsed.port}"
+    # Reconstruct URL without credentials
+    clean_url = urlunparse(
+        (
+            parsed.scheme,
+            netloc,
+            parsed.path,
+            parsed.params,
+            parsed.query,
+            parsed.fragment,
+        )
+    )
+    return clean_url
+
+
+def dump_custom_version(package: str, version: dict) -> str:
+    """
+    Handle custom version formats (e.g., git, ref, index).
+    """
+    if "extras" in version:
+        extras_str = ",".join(version["extras"])
+        package = f"{package}[{extras_str}]"
+
+    if "git" in version:
+        git_url = version["git"]
+        ref = version.get("ref", "main")
+        return f"{package} @ {git_url}@{ref}"
+
+    if "version" in version:
+        return f"{package}{version['version']}"
+
+    return package
+
+
+def convert_pipfile_to_pyproject(
+    pipfile_path: str,
+    output_path: str,
+    project_name: str,
+    project_version: str,
+    project_description: str,
+    python_version: str,
+):
+    # Load the Pipfile
+    with open(pipfile_path, "r") as pipfile:
+        pipfile_data = toml.load(pipfile)
+
+    pyproject_data = {
+        "project": {
+            "name": project_name,
+            "version": project_version,
+            "description": project_description,
+            "requires-python": python_version
+            if not python_version[0].isdigit()
+            else f">={python_version}",
+            "dependencies": [],
+        },
+        "tool": {"uv": {"sources": {}}},
+        "dependency-groups": {"dev": []},
+    }
+
+    # Handle sources from Pipfile
+    if "source" in pipfile_data:
+        index = []
+        for source in pipfile_data["source"]:
+            # Create source entry with cleaned URL (no credentials)
+            if "https://pypi.org/simple" in source["url"]:
+                continue
+            source_entry = {
+                "name": source["name"].replace("-", "_"),
+                "url": strip_url_credentials(source["url"]),
+            }
+            index.append(source_entry)
+        if index:
+            pyproject_data["tool"]["uv"]["index"] = index
+
+    # Track packages with custom index
+    packages_with_index = {}
+
+    # Convert dependencies and handle index-specific packages
+    pyproject_data["project"]["dependencies"] = convert_dependencies(
+        pipfile_data.get("packages", {}), packages_with_index
+    )
+    pyproject_data["dependency-groups"]["dev"] = convert_dependencies(
+        pipfile_data.get("dev-packages", {}), packages_with_index
+    )
+
+    # Add packages with custom index to tool.uv.sources
+    if packages_with_index:
+        for package, index_info in packages_with_index.items():
+            index_info["index"] = index_info["index"].replace("-", "_")
+            pyproject_data["tool"]["uv"]["sources"][package] = index_info
+
+    # Write the pyproject.toml
+    with open(output_path, "w") as pyproject_file:
+        toml.dump(pyproject_data, pyproject_file)
+
+    transform_file(output_path)
+
+    print(f"[green]pyproject.toml generated at {output_path}[/green]")
+
+
+def convert_dependencies(pipfile_dependencies: dict, packages_with_index):
+    uv_dep_list = []
+    for package, version in pipfile_dependencies.items():
+        if isinstance(version, str):
+            if version == "*":
+                uv_dep_list.append(f"{package}")
+            else:
+                uv_dep_list.append(f"{package}{version}")
+        elif isinstance(version, dict):
+            # Check for index specification
+            if "index" in version:
+                packages_with_index[package] = {"index": version["index"]}
+
+                # Add custom version formats
+            uv_dep_list.append(dump_custom_version(package, version))
+    return uv_dep_list
+
+
+def transform_file(input_file, output_file=None):
+    """
+    Reads a text file, transforms the specified lines, and writes the updated content to a new file.
+    Parameters:
+    input_file (str): Path to the input text file.
+    output_file (str): Path to the output text file.
+    """
+    if not output_file:
+        output_file = input_file
+    import re
+
+    with open(input_file, "r") as file:
+        lines = file.readlines()
+
+    transformed_lines = []
+    current_section = None
+
+    for line in lines:
+        # Check if the line starts with the pattern "[tool.uv.sources."
+        match = re.match(r"^\[tool\.uv\.sources\.(.*?)\]$", line.strip())
+        if match:
+            current_section = match.group(1)
+            transformed_lines.append("[tool.uv.sources]")
+        # Check if the line has the format "index = "<somethingB>""
+        elif current_section and line.strip().startswith("index ="):
+            index_value = re.search(r'"(.+?)"', line.strip()).group(1)
+            transformed_lines.append(f'{current_section} = {{index = "{index_value}"}}')
+            current_section = None
+        else:
+            transformed_lines.append(line.rstrip())
+
+    with open(output_file, "w") as file:
+        file.write("\n".join(transformed_lines))
+
+    print(f"Transformation complete. Output file: {output_file}")
+
+
+def get_input_with_default(prompt, default):
+    return input(f"{prompt} [{default}]: ").strip() or default
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Convert a Pipfile to pyproject.toml")
+    parser.add_argument(
+        "--pipfile_path", help="Path to the Pipfile", type=Path, default="Pipfile"
+    )
+    parser.add_argument(
+        "--output_path",
+        "-o",
+        help="Path to the output pyproject.toml",
+        type=Path,
+        default="pyproject.toml",
+    )
+    parser.add_argument("--project-name", default="project-name", help="Project name")
+    parser.add_argument("--project-version", default="0.1.0", help="Project version")
+    parser.add_argument(
+        "--project-description", default=None, help="Project description"
+    )
+    parser.add_argument(
+        "--python-version",
+        default=".".join(map(str, sys.version_info[:3])),
+        help="Required Python version (e.g., 3.8, ==3.8, >=3.8)",
+    )
+    args = parser.parse_args()
+
+    convert_pipfile_to_pyproject(
+        args.pipfile_path,
+        args.output_path,
+        args.project_name,
+        args.project_version,
+        args.project_description,
+        args.python_version,
+    )
+
+
+if __name__ == "__main__":
+    main()

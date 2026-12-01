@@ -4,7 +4,8 @@
 # Source this file in your .zshrc or .bashrc to enable convenient dotfiles management
 
 # Get the dotfiles directory (assumes this script is in the dotfiles directory)
-DOTFILES_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# (.zshrc sets SCRIPT_DIR before sourcing this; BASH_SOURCE is empty in zsh)
+DOTFILES_DIR="${SCRIPT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
 
 # Basic dotfiles management aliases
 alias dotfiles="cd $DOTFILES_DIR"
@@ -47,6 +48,13 @@ alias deact='deactivate'
 alias c='clear'
 alias precommit="pre-commit"
 alias prec="pre-commit"
+
+# docker compose
+alias dc='docker-compose'
+alias dcu='docker-compose up'
+alias dce='docker-compose exec'
+alias dcdv='docker-compose down -v'
+alias dcub='clear && source .env && docker-compose up --build'
 
 pym() { 
   local module="${1//\//.}"

@@ -122,8 +122,6 @@ source $ZSH/oh-my-zsh.sh
 # To customize prompt, run `p10k configure` or edit ~/.p10k.zsh.
 # [[ ! -f ~/.p10k.zsh ]] || source ~/.p10k.zsh
 
-eval "$(starship init zsh)"
-
 # AUTOCOMPLETION
 
 # initialize autocompletion (mac?)
@@ -152,7 +150,7 @@ bindkey '^[[A' up-line-or-search
 bindkey '^[[B' down-line-or-search
 
 # source aliases
-SCRIPT_DIR=$(dirname "$(realpath "$0")") # symlink to /Users/rubens/projects/dotfiles/.zshrc
+SCRIPT_DIR=${${(%):-%x}:A:h} # dir of this file with symlinks resolved (the dotfiles repo)
 ALIASES_FILE="$SCRIPT_DIR/aliases.sh"
 if [ -f "$ALIASES_FILE" ]; then
   source "$ALIASES_FILE"
@@ -250,4 +248,4 @@ autoload -Uz compinit
 # De-duplicate PATH (keep first occurrence). Keep this LAST: `export PATH=...`
 # lines above (and brew/path_helper) can add duplicates; array assignment dedupes.
 typeset -U path
-path=("$HOME/.local/bin" $path)   # keep user tools (uv pythons, claude, ...) ahead of brew
+path=("$HOME/.local/bin" "$SCRIPT_DIR/bin" $path)   # keep user tools (uv pythons, claude, ...) and dotfiles/bin ahead of brew
